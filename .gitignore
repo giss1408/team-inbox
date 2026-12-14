@@ -53,3 +53,4 @@ app.*.map.json
 key.properties
 admin.json
 .superpowers/
+/android/build/
