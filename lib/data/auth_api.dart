@@ -1,0 +1,165 @@
+import 'package:dio/dio.dart';
+
+import 'models.dart';
+import 'token_store.dart';
+
+export 'models.dart';
+
+/// `code` is the server's `detail`; `offline` when it could not be reached.
+class ApiError implements Exception {
+  const ApiError(this.status, this.code);
+
+  final int status;
+  final String code;
+
+  @override
+  String toString() => 'ApiError($status, $code)';
+}
+
+/// The sign-in service, as the `support` role uses it. The access token stays in memory; nothing here logs requests.
+class AuthApi {
+  AuthApi(this._dio, this._store, {required this.onSessionEnded});
+
+  final Dio _dio;
+  final TokenStore _store;
+  final void Function() onSessionEnded;
+
+  String? _access;
+  Future<Session>? _refreshing;
+
+  static const _role = 'support';
+
+  /// A 401 with one of these means the access token is no longer good; any other 401 is about what was typed.
+  static const _tokenRefused = {'invalid_token', 'missing_token'};
+
+  Future<Session> login(String email, String password, String totp) async {
+    final body = await _post('/v1/login', {'email': email, 'password': password, 'product': 'auth', 'app': 'admin', 'totp': totp});
+    if (body['role'] != _role) {
+      await _quietLogout(body['refresh_token'] as String);
+      throw const ApiError(403, 'not_support');
+    }
+    return _keep(body);
+  }
+
+  Future<Session> resume() => _refresh();
+
+  Future<void> changePassword(String current, String next) async {
+    await _call('POST', '/v1/password/change', data: {'current_password': current, 'new_password': next});
+    await _refresh();
+  }
+
+  /// A fresh password and code for this session: a new access token, same refresh token.
+  Future<void> stepUp(String password, String totp) async {
+    final body = await _call('POST', '/v1/step-up', data: {'password': password, 'totp': totp}) as Map<String, dynamic>;
+    _access = body['access_token'] as String;
+  }
+
+  Future<void> logout() async {
+    final token = await _store.read();
+    _access = null;
+    await _store.write(null);
+    if (token != null) await _quietLogout(token);
+  }
+
+  Future<List<QueueItem>> queue() async {
+    final rows = await _call('GET', '/v1/admin/relay-queue', query: {'status': 'pending'}) as List;
+    return [for (final r in rows) QueueItem.fromJson(r as Map<String, dynamic>)];
+  }
+
+  /// The WhatsApp link to open. It holds the code: never log, store or show it.
+  Future<Uri> send(int id) async {
+    final body = await _call('POST', '/v1/admin/relay/$id/send') as Map<String, dynamic>;
+    final uri = Uri.tryParse(body['url'] as String);
+    if (uri == null || uri.scheme != 'https' || uri.host != 'wa.me') throw const ApiError(0, 'bad_link');
+    return uri;
+  }
+
+  Future<void> reject(int id) => _call('POST', '/v1/admin/relay/$id/reject');
+
+  Future<Person> findByPhone(String phone) async =>
+      Person.fromJson(await _call('GET', '/v1/admin/users/search', query: {'phone': phone}) as Map<String, dynamic>);
+
+  Future<void> disable(String userId, String note) =>
+      _call('POST', '/v1/admin/users/${Uri.encodeComponent(userId)}/disable', data: {'note': note});
+
+  Future<Session> _keep(Map<String, dynamic> body) async {
+    await _store.write(body['refresh_token'] as String);
+    _access = body['access_token'] as String;
+    return Session(role: body['role'] as String, mustChangePassword: body['must_change_password'] as bool? ?? false);
+  }
+
+  /// One refresh at a time: a refresh token works once, and a second use looks like theft to the server.
+  Future<Session> _refresh() => _refreshing ??= _doRefresh().whenComplete(() => _refreshing = null);
+
+  Future<Session> _doRefresh() async {
+    final token = await _store.read();
+    if (token == null) {
+      await _endSession();
+      throw const ApiError(401, 'session_expired');
+    }
+    final Map<String, dynamic> body;
+    try {
+      body = await _post('/v1/refresh', {'refresh_token': token});
+    } on ApiError catch (e) {
+      if (e.status == 401 || e.status == 403) await _endSession();
+      rethrow;
+    }
+    if (body['role'] != _role) {
+      await _endSession();
+      throw const ApiError(403, 'not_support');
+    }
+    return _keep(body);
+  }
+
+  Future<void> _endSession() async {
+    if (_access == null && await _store.read() == null) return;
+    _access = null;
+    await _store.write(null);
+    onSessionEnded();
+  }
+
+  Future<void> _quietLogout(String refreshToken) async {
+    try {
+      await _post('/v1/logout', {'refresh_token': refreshToken});
+    } on ApiError {
+      // the token is already forgotten here; the server drops it when it expires
+    }
+  }
+
+  Future<Map<String, dynamic>> _post(String path, Object data) async {
+    try {
+      final r = await _dio.post<dynamic>(path, data: data);
+      return r.data is Map<String, dynamic> ? r.data as Map<String, dynamic> : <String, dynamic>{};
+    } on DioException catch (e) {
+      throw _error(e);
+    }
+  }
+
+  /// An authenticated call, retried once after renewing an expired access token.
+  Future<dynamic> _call(String method, String path, {Object? data, Map<String, dynamic>? query, bool retried = false}) async {
+    if (_access == null) await _refresh();
+    final used = _access;
+    try {
+      final r = await _dio.request<dynamic>(path,
+          data: data, queryParameters: query, options: Options(method: method, headers: {'Authorization': 'Bearer $used'}));
+      return r.data;
+    } on DioException catch (e) {
+      final error = _error(e);
+      if (error.status != 401 || !_tokenRefused.contains(error.code)) throw error;
+      if (retried) {
+        await _endSession();
+        throw const ApiError(401, 'session_expired');
+      }
+      if (_access == used) await _refresh(); // otherwise another call has just renewed it
+      return _call(method, path, data: data, query: query, retried: true);
+    }
+  }
+
+  ApiError _error(DioException e) {
+    final response = e.response;
+    if (response == null) return const ApiError(0, 'offline');
+    final body = response.data;
+    final code = body is Map && body['detail'] is String ? body['detail'] as String : 'server_error';
+    return ApiError(response.statusCode ?? 0, code);
+  }
+}
