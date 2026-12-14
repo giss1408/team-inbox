@@ -5,7 +5,7 @@ import 'core/providers.dart';
 import 'features/auth/lock_screen.dart';
 import 'features/auth/new_password_screen.dart';
 import 'features/auth/sign_in_screen.dart';
-import 'features/inbox/inbox_screen.dart';
+import 'features/home_shell.dart';
 
 class TeamInboxApp extends ConsumerStatefulWidget {
   const TeamInboxApp({super.key});
@@ -50,7 +50,7 @@ class _TeamInboxAppState extends ConsumerState<TeamInboxApp> with WidgetsBinding
         SessionState.signedOut => const SignInScreen(),
         SessionState.mustChangePassword => const NewPasswordScreen(),
         SessionState.locked => const LockScreen(),
-        SessionState.open => const InboxScreen(),
+        SessionState.open => const HomeShell(),
       },
     );
   }

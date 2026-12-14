@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
+import '../settings_screen.dart';
 import '../step_up_dialog.dart';
 import 'inbox_controller.dart';
 
@@ -79,7 +80,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
       key: const Key('inbox'),
       appBar: AppBar(
         title: Text(rows == null ? 'Team inbox' : 'Team inbox (${rows.length})'),
-        actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh), tooltip: 'Refresh')],
+        actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh), tooltip: 'Refresh'), const SettingsButton()],
       ),
       body: RefreshIndicator(
         onRefresh: _load,
