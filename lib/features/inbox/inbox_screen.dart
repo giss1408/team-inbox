@@ -67,14 +67,15 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
         ],
       ),
     );
-    if (yes == true && mounted) await ref.read(inboxProvider.notifier).reject(item);
+    if (yes != true || !mounted) return;
+    await ref.read(inboxProvider.notifier).reject(item, (action) => withStepUp(context, ref.read(apiProvider), action));
   }
 
   @override
   Widget build(BuildContext context) {
     final inbox = ref.watch(inboxProvider);
     final rows = inbox.rows;
-    final sent = inbox.sent;
+    final sent = ref.watch(sentLinkProvider);
     final now = ref.watch(clockProvider)().toUtc();
     return Scaffold(
       key: const Key('inbox'),
@@ -151,7 +152,7 @@ class _SentCard extends ConsumerWidget {
                 spacing: 8,
                 children: [
                   OutlinedButton(onPressed: () => ref.read(inboxProvider.notifier).openAgain(), child: const Text('Open again')),
-                  TextButton(onPressed: () => ref.read(inboxProvider.notifier).done(), child: const Text('Done')),
+                  TextButton(onPressed: () => ref.read(sentLinkProvider.notifier).done(), child: const Text('Done')),
                 ],
               ),
             ],

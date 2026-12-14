@@ -2,30 +2,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/messages.dart';
 import '../../core/providers.dart';
+import '../../core/sent_link.dart';
 
-/// The last link sent, kept in memory only so WhatsApp can be opened again. It holds a code: never shown.
-class SentLink {
-  const SentLink({required this.who, required this.uri, required this.opened});
-
-  final String who;
-  final Uri uri;
-  final bool opened;
-}
+export '../../core/sent_link.dart';
 
 class InboxState {
-  const InboxState({this.rows, this.message, this.busy = const {}, this.sent});
+  const InboxState({this.rows, this.message, this.busy = const {}});
 
   /// Null while loading, or when the list could not be read.
   final List<QueueItem>? rows;
   final String? message;
   final Set<int> busy;
-  final SentLink? sent;
 
-  InboxState copy({List<QueueItem>? Function()? rows, String? Function()? message, Set<int>? busy, SentLink? Function()? sent}) => InboxState(
+  InboxState copy({List<QueueItem>? Function()? rows, String? Function()? message, Set<int>? busy}) => InboxState(
         rows: rows == null ? this.rows : rows(),
         message: message == null ? this.message : message(),
         busy: busy ?? this.busy,
-        sent: sent == null ? this.sent : sent(),
       );
 }
 
@@ -56,36 +48,41 @@ class InboxController extends Notifier<InboxState> {
       state = state.copy(rows: () => rows);
     } on ApiError catch (e) {
       if (generation != _generation) return;
-      state = state.copy(rows: () => null, message: () => errorSentence(e.code));
+      // what the action said matters more than why the list could not be read again
+      final kept = keepMessage ? state.message : null;
+      state = state.copy(rows: () => null, message: () => kept ?? errorSentence(e.code));
     }
   }
 
   Future<void> send(QueueItem item, Guard<Uri> guard) => _onRow(item, () async {
-        final generation = _generation;
+        final links = ref.read(sentLinkProvider.notifier);
+        final session = ref.read(sessionProvider.notifier);
+        final epoch = links.epoch;
         final uri = await guard(() => _api.send(item.id));
-        if (uri == null || generation != _generation) return false;
+        if (uri == null || links.epoch != epoch) return false;
         final who = item.displayName ?? item.phoneMasked ?? 'this person';
-        state = state.copy(sent: () => SentLink(who: who, uri: uri, opened: true));
-        await _open(who, uri, generation);
+        links.keep(SentLink(who: who, uri: uri, opened: false));
+        // never opened behind the lock: the card offers it after the fingerprint
+        if (!session.isOpen) return false;
+        await openAgain();
         return true;
       });
 
-  Future<void> reject(QueueItem item) => _onRow(item, () async {
-        await _api.reject(item.id);
-        return true;
+  Future<void> reject(QueueItem item, Guard<bool> guard) => _onRow(item, () async {
+        final done = await guard(() async {
+          await _api.reject(item.id);
+          return true;
+        });
+        return done ?? false;
       });
 
   Future<void> openAgain() async {
-    final sent = state.sent;
-    if (sent != null) await _open(sent.who, sent.uri, _generation);
-  }
-
-  void done() => state = state.copy(sent: () => null);
-
-  Future<void> _open(String who, Uri uri, int generation) async {
-    final opened = await ref.read(linkOpenerProvider)(uri);
-    if (generation != _generation || state.sent?.uri != uri) return;
-    state = state.copy(sent: () => SentLink(who: who, uri: uri, opened: opened));
+    final links = ref.read(sentLinkProvider.notifier);
+    final sent = ref.read(sentLinkProvider);
+    if (sent == null) return;
+    final opened = await ref.read(linkOpenerProvider)(sent.uri);
+    if (ref.read(sentLinkProvider)?.uri != sent.uri) return;
+    links.keep(SentLink(who: sent.who, uri: sent.uri, opened: opened));
   }
 
   /// One action at a time per row; the list is read again when something changed.
@@ -99,7 +96,12 @@ class InboxController extends Notifier<InboxState> {
     } on ApiError catch (e) {
       if (generation != _generation) return;
       changed = true;
-      state = state.copy(message: () => errorSentence(e.code));
+      // the server resets the password before it answers, so a lost answer is not "nothing happened"
+      final lostReset = e.code == 'offline' && item.purpose == 'password_reset';
+      state = state.copy(
+          message: () => lostReset
+              ? 'No connection. The password may already have been reset: if the request is gone, they must ask again.'
+              : errorSentence(e.code));
     }
     if (generation != _generation) return;
     state = state.copy(busy: {...state.busy}..remove(item.id));

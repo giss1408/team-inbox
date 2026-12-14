@@ -35,7 +35,8 @@ disables it, and its password is never reset through the WhatsApp queue.
 
 | Action | `support` |
 |---|---|
-| Read the queue (all products), send, reject | yes |
+| Read the queue (all products), send | yes |
+| Reject, or send again a request already sent | yes, with a fresh code (*added after review*) |
 | Send a password reset | yes, with a fresh code (existing rule) |
 | Send an activation to an account that has no password yet (staff enrolled by a product) | yes, with a fresh code (new rule) |
 | Find a person by phone or email | yes |
@@ -51,6 +52,7 @@ The server enforces every line. The app hiding a button is not the control.
   the staff roles that only a `super_admin` may act on.
 - Require a fresh code and a note of 10+ characters when `support` disables an account; refuse it on any privileged account.
 - Require a fresh code when `support` sends an activation to an account without a password.
+- *Added after review:* require a fresh code when `support` rejects a request or sends a code a second time.
 - Refuse `support` on enable, activate-now, not-me, session revocation and memberships.
 - *Added in planning:* refuse `support` on the frozen-users and number-change lists, and on every admin route while it still has a
   temporary password (today the server does not check this).
@@ -92,8 +94,11 @@ are created with a small script the owner runs, since no web screen does it. The
 ### Security
 - Session token in the Android Keystore. No password is ever stored.
 - Locks after 1 minute in the background and at every start. Fingerprint only; without it, a full sign-in.
+  *Known limit:* Android may also accept a face unlock it rates as biometric; the app cannot exclude it.
 - Screenshots and the recent-apps preview are blocked. Android backup is off. Plain HTTP is refused.
 - The WhatsApp link holds the code: it is handed to WhatsApp and never logged, stored or shown by the app.
+  *Added after review:* it stays in memory across a lock, hidden until unlocked, because a password reset cannot be sent twice;
+  signing out drops it.
 - No crash reporting or analytics service.
 - One server per build (`env/staging.json`, `env/prod.json`), so staging and production cannot be mixed up.
 - Signed with the owner's own release key, kept out of the repository.

@@ -6,6 +6,7 @@ import '../data/token_store.dart';
 import 'biometrics.dart';
 import 'config.dart';
 import 'providers.dart';
+import 'sent_link.dart';
 
 enum SessionState { signedOut, mustChangePassword, locked, open }
 
@@ -25,6 +26,8 @@ class SessionController extends Notifier<SessionState> {
   SessionState build() => ref.read(initialSessionProvider);
 
   AuthApi get _api => ref.read(apiProvider);
+
+  bool get isOpen => state == SessionState.open;
 
   Future<void> signIn(String email, String password, String totp) async {
     final session = await _api.login(email, password, totp);
@@ -67,12 +70,15 @@ class SessionController extends Notifier<SessionState> {
   }
 
   Future<void> signOut() async {
-    state = SessionState.signedOut;
+    ended();
     await _api.logout();
   }
 
   /// The server no longer accepts this session.
-  void ended() => state = SessionState.signedOut;
+  void ended() {
+    ref.read(sentLinkProvider.notifier).drop();
+    state = SessionState.signedOut;
+  }
 
   void onPaused(DateTime at) => _pausedAt ??= at;
 

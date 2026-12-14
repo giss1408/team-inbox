@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:teaminbox/core/providers.dart';
+import 'package:teaminbox/features/inbox/inbox_controller.dart';
 
 import '../support/fake_server.dart';
 import '../support/harness.dart';
@@ -103,20 +104,91 @@ void main() {
     expect(find.text('Open again'), findsNothing);
   });
 
-  testWidgets('locking drops the link', (tester) async {
-    final inbox = Inbox();
-    await inbox.pump(tester);
-    await tester.tap(find.text('Send on WhatsApp'));
-    await tester.pumpAndSettle();
-    expect(find.text('Open again'), findsOneWidget);
-    inbox.harness.biometrics.match = false;
+  Future<SessionController> lockNow(WidgetTester tester, Inbox inbox) async {
     final c = ProviderScope.containerOf(tester.element(find.byKey(const Key('inbox'))));
-    c.read(sessionProvider.notifier).lock();
+    final session = c.read(sessionProvider.notifier);
+    inbox.harness.biometrics.match = false;
+    session.lock();
     await tester.pumpAndSettle();
+    return session;
+  }
+
+  Future<void> unlockNow(WidgetTester tester, Inbox inbox) async {
     inbox.harness.biometrics.match = true;
     await tester.tap(find.text('Unlock'));
     await tester.pumpAndSettle();
+  }
+
+  testWidgets('a lock keeps the link for after the fingerprint, and hides it until then', (tester) async {
+    final inbox = Inbox(rows: [row(1, purpose: 'password_reset')]);
+    await inbox.pump(tester);
+    await tester.tap(find.text('Send on WhatsApp'));
+    await tester.pumpAndSettle();
+    await lockNow(tester, inbox);
     expect(find.text('Open again'), findsNothing);
+    expect(find.textContaining('Awa K'), findsNothing);
+    await unlockNow(tester, inbox);
+    await tester.tap(find.text('Open again'));
+    await tester.pumpAndSettle();
+    expect(inbox.sends, 1);
+    expect(inbox.harness.opened, [Uri.parse(link), Uri.parse(link)]);
+  });
+
+  testWidgets('a link that arrives while locked is kept, not opened behind the lock', (tester) async {
+    final answer = Completer<(int, Object?)>();
+    final inbox = Inbox(rows: [row(1, purpose: 'password_reset')])..send = (_) => answer.future;
+    await inbox.pump(tester);
+    await tester.tap(find.text('Send on WhatsApp'));
+    await tester.pump();
+    await lockNow(tester, inbox);
+    answer.complete((200, {'url': link}));
+    await tester.pumpAndSettle();
+    expect(inbox.harness.opened, isEmpty);
+    await unlockNow(tester, inbox);
+    await tester.tap(find.text('Open again'));
+    await tester.pumpAndSettle();
+    expect(inbox.harness.opened, [Uri.parse(link)]);
+  });
+
+  for (final how in ['signed out', 'ended by the server']) {
+    testWidgets('a session $how drops the link', (tester) async {
+      final inbox = Inbox();
+      await inbox.pump(tester);
+      await tester.tap(find.text('Send on WhatsApp'));
+      await tester.pumpAndSettle();
+      final c = ProviderScope.containerOf(tester.element(find.byKey(const Key('inbox'))));
+      expect(c.read(sentLinkProvider), isNotNull);
+      final session = c.read(sessionProvider.notifier);
+      how == 'signed out' ? unawaited(session.signOut()) : session.ended();
+      await tester.pumpAndSettle();
+      expect(c.read(sentLinkProvider), isNull);
+    });
+  }
+
+  testWidgets('a password reset whose answer is lost says what may have happened', (tester) async {
+    final inbox = Inbox(rows: [row(1, purpose: 'password_reset')]);
+    await inbox.pump(tester);
+    inbox.harness.server.offline = true;
+    await tester.tap(find.text('Send on WhatsApp'));
+    await tester.pumpAndSettle();
+    expect(find.text('No connection. The password may already have been reset: if the request is gone, they must ask again.'), findsOneWidget);
+  });
+
+  testWidgets('rejecting asks for the code when the server wants a fresh one', (tester) async {
+    var fresh = false;
+    final inbox = Inbox()..reject = (_) async => fresh ? (204, null) : (403, detail('step_up_required'));
+    await inbox.pump(tester);
+    await tester.tap(find.text('Reject'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Reject request'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('step-password')), 'p');
+    await tester.enterText(find.byKey(const Key('step-totp')), '654321');
+    fresh = true;
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(inbox.harness.server.count('/v1/admin/relay/1/reject'), 2); // refused, then confirmed
+    expect(inbox.harness.server.count('/v1/step-up'), 1);
   });
 
   testWidgets('step_up_required asks password and code, then sends once', (tester) async {
