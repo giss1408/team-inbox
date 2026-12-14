@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
+import '../app_logo.dart';
 
 class LockScreen extends ConsumerStatefulWidget {
   const LockScreen({super.key});
@@ -27,7 +28,7 @@ class _LockScreenState extends ConsumerState<LockScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.lock_outline, size: 48),
+              const AppLogo(),
               const SizedBox(height: 16),
               FilledButton(onPressed: () => ref.read(sessionProvider.notifier).unlock(), child: const Text('Unlock')),
               TextButton(onPressed: () => ref.read(sessionProvider.notifier).signOut(), child: const Text('Sign out')),

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A checked message dropping into an inbox tray. One colour, so Android can also tint it for themed icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M43,28H65A7,7 0,0 1,72 35V45A7,7 0,0 1,65 52H52L44,60V52H43A7,7 0,0 1,36 45V35A7,7 0,0 1,43 28Z M43,40L46.5,36.5L51,41L61.5,30.5L65,34L51,48Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M28,60H40L45,68H63L68,60H80V73A6,6 0,0 1,74 79H34A6,6 0,0 1,28 73Z" />
+</vector>

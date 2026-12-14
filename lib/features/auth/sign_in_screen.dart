@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/messages.dart';
 import '../../core/providers.dart';
+import '../app_logo.dart';
 import 'secret_field.dart';
 
 class SignInScreen extends ConsumerStatefulWidget {
@@ -18,9 +19,25 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   final _totp = TextEditingController();
   String? _error;
   bool _busy = false;
+  bool _noFingerprint = false;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    // asked again on return: the fingerprint is added in Android's settings
+    _lifecycle = AppLifecycleListener(onResume: _checkFingerprint);
+    _checkFingerprint();
+  }
+
+  Future<void> _checkFingerprint() async {
+    final available = await ref.read(biometricsProvider).available();
+    if (mounted) setState(() => _noFingerprint = !available);
+  }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _email.dispose();
     _password.dispose();
     _totp.dispose();
@@ -52,6 +69,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
         body: ListView(
           padding: const EdgeInsets.all(20),
           children: [
+            const AppLogo(),
+            const SizedBox(height: 16),
             TextField(
               key: const Key('email'),
               controller: _email,
@@ -62,6 +81,11 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
             SecretField(key: const Key('password'), controller: _password, label: 'Password'),
             SecretField(key: const Key('totp'), controller: _totp, label: 'Authenticator code', digits: true),
             const SizedBox(height: 16),
+            if (_noFingerprint)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text('Add a fingerprint in Android settings, or you’ll be signed out when you leave the app.'),
+              ),
             if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             FilledButton(onPressed: _busy ? null : _submit, child: const Text('Sign in')),
           ],
