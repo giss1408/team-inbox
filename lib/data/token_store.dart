@@ -32,3 +32,22 @@ class MemoryTokenStore implements TokenStore {
     if (refreshToken != null) writes.add(refreshToken);
   }
 }
+
+/// Keeps the token on the phone only while it can be locked behind a fingerprint; otherwise it lives in memory and is
+/// gone when the app closes.
+class GuardedTokenStore implements TokenStore {
+  GuardedTokenStore(this._disk, {required this.canPersist});
+
+  final TokenStore _disk;
+  final Future<bool> Function() canPersist;
+  String? _memory;
+
+  @override
+  Future<String?> read() async => _memory ?? await _disk.read();
+
+  @override
+  Future<void> write(String? refreshToken) async {
+    _memory = refreshToken;
+    await _disk.write(refreshToken != null && await canPersist() ? refreshToken : null);
+  }
+}
