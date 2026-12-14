@@ -1,0 +1,7 @@
+{
+  "AUTH_URL": "https://auth-api.staging.regisse.com",
+  "ENV_NAME": "STAGING",
+  "LINK_SCOLARIS": "https://scolaris.staging.regisse.com/",
+  "LINK_EVENTAFRIK": "https://eventafrik.staging.regisse.com/equipe",
+  "LINK_SUPERMARKET": "https://supermarket-api.staging.regisse.com/platform/"
+}

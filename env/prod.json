@@ -1,0 +1,7 @@
+{
+  "AUTH_URL": "https://auth-api.regisse.com",
+  "ENV_NAME": "PRODUCTION",
+  "LINK_SCOLARIS": "https://scolaris.regisse.com/",
+  "LINK_EVENTAFRIK": "https://eventafrik.regisse.com/equipe",
+  "LINK_SUPERMARKET": "https://supermarket-api.regisse.com/platform/"
+}
