@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
-"""A small window to create a back-office account on the sign-in service. Run it yourself, on your own computer:
+"""A page, served only on this computer, to create a back-office account on the sign-in service. Run it yourself:
 
     python3 -I staff_gui.py [--production]
 
-You type your super admin phone, password and the CURRENT 6-digit authenticator code. Nothing is written to disk and no
-admin.json is needed. The new person's temporary password and authenticator key are shown once, in a window, and wiped
-when you close it. Only a super admin can create staff; the server enforces it.
+It opens in your browser at a secret address on 127.0.0.1 (nothing leaves your computer except the call to the sign-in
+service). You type your super admin phone, password and the CURRENT 6-digit authenticator code. Nothing is written to disk
+and no admin.json is needed. The new person's temporary password and authenticator key are shown once, on the page that
+answers, and are not kept. Only a super admin can create staff; the server enforces it.
 """
 from __future__ import annotations
 
+import html
+import os
+import secrets
 import sys
+import urllib.parse
+import webbrowser
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from create_staff import STAGING, call as http_call
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # `python3 -I` leaves this folder out of the path
+from create_staff import STAGING, call as http_call  # noqa: E402
 
 # Roles a super admin may create, per product (the server holds the real list and refuses anything else).
 ROLES = {
@@ -58,83 +66,108 @@ def create_staff_account(auth: str, boss: dict, payload: dict, *, production: bo
     return out
 
 
+STYLE = "body{font:16px system-ui;max-width:34rem;margin:2rem auto;padding:0 1rem}label{display:block;margin:.7rem 0 .2rem}input,select{width:100%;padding:.5rem;font:inherit}button{margin-top:1rem;padding:.6rem 1.2rem;font:inherit}.err{color:#a00}.secret{font:1.1rem ui-monospace,monospace;background:#f3f3f3;padding:.6rem;word-break:break-all}"
+FIELDS = [("server", "Server", "text"), ("boss_phone", "Your phone (super admin)", "text"), ("boss_password", "Your password", "password"),
+          ("code", "Authenticator code now (6 digits)", "text"), ("name", "New person's name", "text"), ("contact", "Their phone (+225...) or email", "text")]
+
+
+def form_page(production: bool, message: str = "", keep: dict | None = None) -> str:
+    keep = keep or {}
+    rows = ""
+    for key, label, kind in FIELDS:
+        value = "" if kind == "password" or key == "code" else keep.get(key, STAGING if key == "server" else "")
+        rows += f'<label>{label}</label><input name="{key}" type="{kind}" value="{html.escape(value, quote=True)}" autocomplete="off">'
+    products = "".join(f'<option{" selected" if p == keep.get("product", "fidelia") else ""}>{p}</option>' for p in ROLES)
+    return (f"<!doctype html><meta charset=utf-8><title>Create staff account</title><style>{STYLE}</style>"
+            f"<h1>Create staff account{' - PRODUCTION' if production else ' - staging'}</h1><p class=err>{html.escape(message)}</p>"
+            f'<form method=post action=create>{rows}<label>Product</label><select name=product id=product>{products}</select>'
+            f'<label>Role</label><select name=role id=role></select><button>Create account</button></form>'
+            f"<script>const R={json_roles()};const p=document.getElementById('product'),r=document.getElementById('role');"
+            f"function fill(){{r.innerHTML=R[p.value].map(x=>'<option>'+x+'</option>').join('')}}p.onchange=fill;fill();</script>")
+
+
+def json_roles() -> str:
+    import json
+
+    return json.dumps(ROLES)
+
+
+def secrets_page(out: dict, who: str) -> str:
+    items = f'<p>Temporary password (valid 72 hours)</p><div class=secret>{html.escape(out["temporary_password"])}</div>'
+    if out.get("totp"):
+        items += f'<p>Authenticator key</p><div class=secret>{html.escape(out["totp"]["secret"])}</div>'
+    return (f"<!doctype html><meta charset=utf-8><title>Shown once</title><style>{STYLE}</style><h1>Account created</h1>"
+            f"<p>For {html.escape(who)}. Hand these over in person. They are not kept: leaving this page loses them.</p>{items}"
+            '<p><a href=".">Create another</a></p>')
+
+
+def make_server(production: bool, call=http_call) -> tuple[HTTPServer, str]:
+    token = secrets.token_urlsafe(24)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):  # the address holds the secret: keep it out of any log
+            pass
+
+        def send(self, status: int, body: str) -> None:
+            data = body.encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def allowed(self) -> bool:
+            # A page on another site (or a rebinding trick) cannot reach this: only our own host name, only the secret path.
+            host = self.headers.get("Host", "")
+            if host not in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"):
+                self.send(403, "Forbidden")
+                return False
+            if not self.path.startswith(f"/{token}/"):
+                self.send(404, "Not found")
+                return False
+            return True
+
+        def do_GET(self):
+            if self.allowed() and self.path == f"/{token}/":
+                self.send(200, form_page(production))
+            elif self.path.startswith(f"/{token}/"):
+                self.send(404, "Not found")
+
+        def do_POST(self):
+            if not self.allowed() or self.path != f"/{token}/create":
+                return
+            raw = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 8192)).decode()
+            f = {k: v[0] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True).items()}
+            for k in ("server", "boss_phone", "boss_password", "code", "name", "contact", "product", "role"):
+                f.setdefault(k, "")
+            payload, err = validate(f)
+            if err:
+                return self.send(200, form_page(production, err, f))
+            boss = {"phone": f["boss_phone"].strip(), "password": f["boss_password"], "code": f["code"].strip()}
+            try:
+                out = create_staff_account(f["server"].strip(), boss, payload, production=production, call=call)
+            except Refused as e:
+                return self.send(200, form_page(production, str(e), f))
+            except Exception:  # never show an exception: it may carry an address
+                return self.send(200, form_page(production, "The server did not answer. Nothing was created.", f))
+            self.send(200, secrets_page(out, f["contact"].strip()))
+
+    return HTTPServer(("127.0.0.1", 0), Handler), token
+
+
 def run(production: bool) -> None:
-    import tkinter as tk
-    from tkinter import ttk
-
-    root = tk.Tk()
-    root.title("Create staff account" + (" - PRODUCTION" if production else " - staging"))
-    root.resizable(False, False)
-    f = ttk.Frame(root, padding=14)
-    f.grid()
-    v = {k: tk.StringVar() for k in ("server", "boss_phone", "boss_password", "code", "name", "contact", "product", "role")}
-    v["server"].set(STAGING)
-    v["product"].set("fidelia")
-    v["role"].set("admin")
-    status = tk.StringVar()
-
-    rows = [("Server", "server", None), ("Your phone (super admin)", "boss_phone", None), ("Your password", "boss_password", "*"),
-            ("Authenticator code now", "code", None), ("New person's name", "name", None), ("Phone (+225...) or email", "contact", None)]
-    for i, (label, key, mask) in enumerate(rows):
-        ttk.Label(f, text=label).grid(row=i, column=0, sticky="w", pady=2)
-        ttk.Entry(f, textvariable=v[key], width=38, show=mask or "").grid(row=i, column=1, pady=2)
-    n = len(rows)
-    ttk.Label(f, text="Product").grid(row=n, column=0, sticky="w", pady=2)
-    prod = ttk.Combobox(f, textvariable=v["product"], values=list(ROLES), state="readonly", width=35)
-    prod.grid(row=n, column=1, pady=2)
-    ttk.Label(f, text="Role").grid(row=n + 1, column=0, sticky="w", pady=2)
-    role = ttk.Combobox(f, textvariable=v["role"], values=ROLES["fidelia"], state="readonly", width=35)
-    role.grid(row=n + 1, column=1, pady=2)
-
-    def product_changed(_=None):
-        role["values"] = ROLES[v["product"].get()]
-        v["role"].set(ROLES[v["product"].get()][0])
-
-    prod.bind("<<ComboboxSelected>>", product_changed)
-
-    def show_secrets(out: dict, who: str) -> None:
-        w = tk.Toplevel(root)
-        w.title("Shown once")
-        ttk.Label(w, text=f"Account created for {who}.\nHand these over in person, then close this window.", padding=10).grid(columnspan=2)
-        items = [("Temporary password (72 h)", out["temporary_password"])]
-        if out.get("totp"):
-            items.append(("Authenticator key", out["totp"]["secret"]))
-        for i, (label, value) in enumerate(items, start=1):
-            ttk.Label(w, text=label, padding=(10, 4)).grid(row=i, column=0, sticky="w")
-            e = ttk.Entry(w, width=40)
-            e.insert(0, value)
-            e.configure(state="readonly")
-            e.grid(row=i, column=1, padx=10)
-        ttk.Button(w, text="Close and wipe", command=w.destroy).grid(columnspan=2, pady=10)
-        w.grab_set()
-
-    def submit() -> None:
-        payload, err = validate({k: v[k].get() for k in ("name", "contact", "product", "role")})
-        if err:
-            status.set(err)
-            return
-        boss = {"phone": v["boss_phone"].get().strip(), "password": v["boss_password"].get(), "code": v["code"].get().strip()}
-        status.set("Working...")
-        root.update_idletasks()
-        try:
-            out = create_staff_account(v["server"].get().strip(), boss, payload, production=production)
-        except Refused as e:
-            status.set(str(e))
-            return
-        except Exception:  # never show an exception: it may carry an address
-            status.set("The server did not answer. Nothing was created.")
-            return
-        finally:
-            v["code"].set("")  # a code is good for one use
-        status.set("Created. Fill the next one in if you need to.")
-        who = v["contact"].get().strip()
-        for k in ("name", "contact"):
-            v[k].set("")
-        show_secrets(out, who)
-
-    ttk.Button(f, text="Create account", command=submit).grid(row=n + 2, column=1, sticky="e", pady=8)
-    ttk.Label(f, textvariable=status, wraplength=380, foreground="#a00").grid(row=n + 3, columnspan=2, sticky="w")
-    root.mainloop()
+    server, token = make_server(production)
+    url = f"http://127.0.0.1:{server.server_port}/{token}/"
+    print("Open this address in your browser (it opened by itself if it could). Ctrl-C to stop:\n  " + url)
+    webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

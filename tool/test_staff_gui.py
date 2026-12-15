@@ -1,3 +1,4 @@
+import sys
 import unittest
 
 import staff_gui as g
@@ -80,3 +81,91 @@ class Create(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Page(unittest.TestCase):
+    """The local page: only this computer, only with the secret address, nothing cached."""
+
+    def setUp(self):
+        import threading
+
+        self.calls = []
+
+        def call(auth, path, body, token=None):
+            self.calls.append(path)
+            if path == "/v1/login":
+                return 200, {"role": "super_admin", "access_token": "t", "refresh_token": "r"}
+            if path == "/v1/admin/staff":
+                return 201, {"temporary_password": "TEMP-PW-123", "totp": {"secret": "KEY-ABC"}}
+            return 204, {}
+
+        self.srv, self.token = g.make_server(production=False, call=call)
+        self.base = f"http://127.0.0.1:{self.srv.server_port}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def get(self, path, host=None):
+        import urllib.error
+        import urllib.request
+
+        req = urllib.request.Request(self.base + path, headers={"Host": host} if host else {})
+        try:
+            r = urllib.request.urlopen(req)
+            return r.status, r.read().decode(), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode(), e.headers
+
+    def post(self, path, fields):
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+
+        req = urllib.request.Request(self.base + path, data=urllib.parse.urlencode(fields).encode())
+        try:
+            r = urllib.request.urlopen(req)
+            return r.status, r.read().decode(), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode(), e.headers
+
+    FIELDS = dict(server=STAGING, boss_phone="+2250100000000", boss_password="pw", code="123456", name="Awa Kone", contact="+2250700000000", product="fidelia", role="admin")
+
+    def test_the_form_is_served_on_the_secret_address_only(self):
+        status, body, h = self.get(f"/{self.token}/")
+        self.assertEqual(status, 200)
+        self.assertIn("Create account", body)
+        self.assertIn("no-store", h["Cache-Control"])
+        self.assertEqual(self.get("/wrong/")[0], 404)
+        self.assertEqual(self.get("/")[0], 404)
+
+    def test_another_host_name_is_refused(self):
+        self.assertEqual(self.get(f"/{self.token}/", host="evil.example")[0], 403)
+
+    def test_create_shows_the_secrets_once_and_never_caches(self):
+        status, body, h = self.post(f"/{self.token}/create", self.FIELDS)
+        self.assertEqual(status, 200)
+        self.assertIn("TEMP-PW-123", body)
+        self.assertIn("KEY-ABC", body)
+        self.assertIn("no-store", h["Cache-Control"])
+        self.assertNotIn("TEMP-PW-123", self.get(f"/{self.token}/")[1])
+
+    def test_a_bad_form_creates_nothing(self):
+        status, body, _ = self.post(f"/{self.token}/create", dict(self.FIELDS, name="A"))
+        self.assertIn("name", body.lower())
+        self.assertEqual(self.calls, [])
+
+    def test_the_password_is_never_echoed_back(self):
+        _, body, _ = self.post(f"/{self.token}/create", self.FIELDS)
+        self.assertNotIn('value="pw"', body)
+
+
+class Isolated(unittest.TestCase):
+    def test_it_starts_under_python_dash_I_as_the_docs_say(self):
+        import pathlib
+        import subprocess
+
+        here = pathlib.Path(__file__).resolve().parent
+        r = subprocess.run([sys.executable, "-I", "-c", f"import runpy; runpy.run_path({str(here / 'staff_gui.py')!r})"], capture_output=True, text=True, cwd="/")
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
