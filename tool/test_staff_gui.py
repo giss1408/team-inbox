@@ -169,3 +169,28 @@ class Isolated(unittest.TestCase):
         here = pathlib.Path(__file__).resolve().parent
         r = subprocess.run([sys.executable, "-I", "-c", f"import runpy; runpy.run_path({str(here / 'staff_gui.py')!r})"], capture_output=True, text=True, cwd="/")
         self.assertEqual(r.returncode, 0, r.stderr[-300:])
+
+
+class Describe(unittest.TestCase):
+    def test_every_role_is_explained_in_plain_words_and_says_if_it_needs_an_authenticator(self):
+        for product, roles in g.ROLES.items():
+            for role in roles:
+                note = g.ROLE_NOTES[(product, role)]
+                self.assertGreater(len(note["text"]), 20, (product, role))
+                self.assertIn("key", note)
+
+    def test_the_form_carries_the_notes_for_the_live_summary(self):
+        page = g.form_page(False)
+        self.assertIn("Authenticator", page)
+        self.assertIn("Your sign-in", page)
+        self.assertIn("New person", page)
+
+    def test_production_is_unmistakable(self):
+        self.assertIn("PRODUCTION", g.form_page(True))
+        self.assertNotIn("PRODUCTION", g.form_page(False))
+
+    def test_the_secrets_page_hides_values_until_asked(self):
+        page = g.secrets_page({"temporary_password": "TEMP-PW-123", "totp": {"secret": "KEY-ABC"}}, "Awa")
+        self.assertIn("TEMP-PW-123", page)
+        self.assertIn("hidden", page)
+        self.assertIn("Create another", page)
