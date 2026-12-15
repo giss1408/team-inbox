@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:regisse_auth/regisse_auth.dart' show AuthClient, AuthTokens, UnusableAnswer;
 
 import 'models.dart';
 import 'token_store.dart';
@@ -27,30 +28,45 @@ class AuthApi {
   String? _access;
   Future<Session>? _refreshing;
 
+  /// The calls to the sign-in service. Our own HTTP layer carries them, so errors stay [ApiError]; a call made as the signed-in person
+  /// goes through [_call], which attaches the access token and renews it once if it has expired.
+  late final AuthClient _client = AuthClient(_transport, product: 'auth', app: 'admin');
+
+  Future<Map<String, Object?>> _transport(String path, Map<String, Object?> body, {String? bearer, bool signedIn = false}) async {
+    if (!signedIn) return _post(path, body);
+    final answer = await _call('POST', path, data: body);
+    return answer is Map<String, dynamic> ? answer : <String, Object?>{};
+  }
+
   static const _role = 'support';
 
   /// A 401 with one of these means the access token is no longer good; any other 401 is about what was typed.
   static const _tokenRefused = {'invalid_token', 'missing_token'};
 
   Future<Session> login(String email, String password, String totp) async {
-    final body = await _post('/v1/login', {'email': email, 'password': password, 'product': 'auth', 'app': 'admin', 'totp': totp});
-    if (body['role'] != _role) {
-      await _quietLogout(body['refresh_token'] as String);
+    final AuthTokens tokens;
+    try {
+      tokens = await _client.login(email: email, password: password, totp: totp);
+    } on UnusableAnswer {
+      throw const ApiError(0, 'server_error');
+    }
+    if (tokens.role != _role) {
+      await _quietLogout(tokens.refresh);
       throw const ApiError(403, 'not_support');
     }
-    return _keep(body);
+    return _keep(tokens);
   }
 
   Future<Session> resume() => _refresh();
 
   Future<void> changePassword(String current, String next) async {
-    await _call('POST', '/v1/password/change', data: {'current_password': current, 'new_password': next});
+    await _client.changePassword(current: current, next: next);
     await _refresh();
   }
 
   /// A fresh password and code for this session: a new access token, same refresh token.
   Future<void> stepUp(String password, String totp) async {
-    final body = await _call('POST', '/v1/step-up', data: {'password': password, 'totp': totp}) as Map<String, dynamic>;
+    final body = await _client.stepUp(password: password, totp: totp);
     _access = body['access_token'] as String;
   }
 
@@ -82,10 +98,10 @@ class AuthApi {
   Future<void> disable(String userId, String note) =>
       _call('POST', '/v1/admin/users/${Uri.encodeComponent(userId)}/disable', data: {'note': note});
 
-  Future<Session> _keep(Map<String, dynamic> body) async {
-    await _store.write(body['refresh_token'] as String);
-    _access = body['access_token'] as String;
-    return Session(role: body['role'] as String, mustChangePassword: body['must_change_password'] as bool? ?? false);
+  Future<Session> _keep(AuthTokens tokens) async {
+    await _store.write(tokens.refresh);
+    _access = tokens.access;
+    return Session(role: tokens.role ?? '', mustChangePassword: tokens.mustChangePassword);
   }
 
   /// One refresh at a time: a refresh token works once, and a second use looks like theft to the server.
@@ -97,18 +113,20 @@ class AuthApi {
       await _endSession();
       throw const ApiError(401, 'session_expired');
     }
-    final Map<String, dynamic> body;
+    final AuthTokens tokens;
     try {
-      body = await _post('/v1/refresh', {'refresh_token': token});
+      tokens = await _client.refresh(token);
     } on ApiError catch (e) {
       if (e.status == 401 || e.status == 403) await _endSession();
       rethrow;
+    } on UnusableAnswer {
+      throw const ApiError(0, 'server_error');
     }
-    if (body['role'] != _role) {
+    if (tokens.role != _role) {
       await _endSession();
       throw const ApiError(403, 'not_support');
     }
-    return _keep(body);
+    return _keep(tokens);
   }
 
   Future<void> _endSession() async {
@@ -120,7 +138,7 @@ class AuthApi {
 
   Future<void> _quietLogout(String refreshToken) async {
     try {
-      await _post('/v1/logout', {'refresh_token': refreshToken});
+      await _client.logout(refreshToken);
     } on ApiError {
       // the token is already forgotten here; the server drops it when it expires
     }

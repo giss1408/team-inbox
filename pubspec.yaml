@@ -38,6 +38,11 @@ dependencies:
   flutter_riverpod: ^3.5.0
   dio: ^5.11.1
   flutter_secure_storage: ^11.2.0
+  regisse_auth:
+    git:
+      url: https://github.com/giss1408/regisse-platform.git
+      path: kit_dart/regisse_auth
+      ref: 5a5bd00b9af68ba386d2dbf81e53ad25c305c2b4
   local_auth: ^3.0.3
   url_launcher: ^6.3.3
 
