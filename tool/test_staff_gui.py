@@ -30,6 +30,12 @@ class Validate(unittest.TestCase):
         self.assertIsNotNone(g.validate(self.form(name="A"))[1])
         self.assertIsNotNone(g.validate(self.form(contact=" "))[1])
 
+    def test_gombos_platform_admin_can_be_created(self):
+        payload, err = g.validate({"name": "Awa Kone", "contact": "+2250700000000", "product": "gombos", "role": "platform_admin"})
+        self.assertIsNone(err)
+        self.assertEqual(payload, {"display_name": "Awa Kone", "product": "gombos", "role": "platform_admin", "phone": "+2250700000000"})
+        self.assertTrue(g.ROLE_NOTES[("gombos", "platform_admin")]["key"])  # the role needs an authenticator app
+
     def test_every_listed_role_is_a_privileged_one(self):
         for product, roles in g.ROLES.items():
             self.assertTrue(roles, product)

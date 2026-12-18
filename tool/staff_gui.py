@@ -25,6 +25,7 @@ from create_staff import STAGING, call as http_call  # noqa: E402
 ROLES = {
     "auth": ["support", "admin", "super_admin"],
     "fidelia": ["admin", "agent", "super_admin"],
+    "gombos": ["platform_admin"],
     "scolaris": ["platform_admin"],
     "eventafrik": ["platform_admin"],
     "supermarket": ["platform_admin"],
@@ -78,6 +79,7 @@ ROLE_NOTES = {
     ("fidelia", "admin"): _note("Runs Fidelia: enrols merchants and agents and sees the whole platform.", True),
     ("fidelia", "agent"): _note("Field agent who helps merchants. Signs in to the agent app.", False),
     ("fidelia", "super_admin"): _note("Highest Fidelia role, with the sign-in super admin's reach in this product.", True),
+    ("gombos", "platform_admin"): _note("Runs the Gombos back office: sign-up approvals, identity and address checks, offer moderation and staff devices.", True),
     ("scolaris", "platform_admin"): _note("Runs Scolaris: schools, the WhatsApp relay and the first director of each school.", True),
     ("eventafrik", "platform_admin"): _note("Runs eventAfrik: the WhatsApp relay and vendor checks.", True),
     ("supermarket", "platform_admin"): _note("Runs Supermarket: retailers, their staff and the WhatsApp relay.", True),
